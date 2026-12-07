@@ -25,13 +25,13 @@ services:
       TRIAL_DAYS: ${TRIAL_DAYS:-3}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD_HASH_B64: ${ADMIN_PASSWORD_HASH_B64:-}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_SECURE: ${SMTP_SECURE:-false}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
-      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Inshop}
-      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      SES_FROM_EMAIL: ${SES_FROM_EMAIL:-}
+      SES_REPLY_TO_EMAIL: ${SES_REPLY_TO_EMAIL:-}
+      SES_CONFIGURATION_SET: ${SES_CONFIGURATION_SET:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
     try {
       await sendVerificationCode(user.email, verification.code, user.name);
     } catch {
-      return NextResponse.json({ error: 'Failed to send verification email. Check SMTP settings.' }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to send verification email. Check Amazon SES settings.' }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, message: 'Verification code resent to your email' });

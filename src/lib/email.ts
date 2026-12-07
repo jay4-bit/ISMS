@@ -1,108 +1,76 @@
-const EMAILJS_API_URL = 'https://api.emailjs.com/api/v1.0/email/send';
+import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 
-function getExpiryTime(minutes: number): string {
-  const expiry = new Date(Date.now() + minutes * 60_000);
-  return expiry.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
+export class EmailConfigurationError extends Error {}
+
+export interface EmailMessage {
+  to: string;
+  subject: string;
+  text?: string;
+  html?: string;
+}
+
+export function isEmailAddress(value: string): boolean {
+  return value.length <= 254 && /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(value);
+}
+
+let client: SESv2Client | undefined;
+let clientRegion: string | undefined;
+
+export async function sendEmail({ to, subject, text, html }: EmailMessage): Promise<string> {
+  const region = process.env.AWS_REGION?.trim();
+  const from = process.env.SES_FROM_EMAIL?.trim();
+  const replyTo = process.env.SES_REPLY_TO_EMAIL?.trim();
+  if (!region || !from || !isEmailAddress(from) || (replyTo && !isEmailAddress(replyTo))) {
+    throw new EmailConfigurationError('Configure AWS_REGION, SES_FROM_EMAIL, and a valid optional SES_REPLY_TO_EMAIL');
+  }
+  if (!isEmailAddress(to) || !subject.trim() || /[\r\n]/.test(subject) || (!text?.trim() && !html?.trim())) {
+    throw new Error('A valid recipient, subject, and email body are required');
+  }
+  if (!client || clientRegion !== region) {
+    // Use the SDK credential chain (environment, shared config, or an IAM role).
+    // Avoid automatic retries of an operation that can send duplicate emails.
+    client = new SESv2Client({ region, maxAttempts: 1 });
+    clientRegion = region;
+  }
+  const result = await client.send(new SendEmailCommand({
+    FromEmailAddress: from,
+    Destination: { ToAddresses: [to] },
+    ReplyToAddresses: replyTo ? [replyTo] : undefined,
+    ConfigurationSetName: process.env.SES_CONFIGURATION_SET?.trim() || undefined,
+    Content: {
+      Simple: {
+        Subject: { Data: subject, Charset: 'UTF-8' },
+        Body: {
+          Text: text ? { Data: text, Charset: 'UTF-8' } : undefined,
+          Html: html ? { Data: html, Charset: 'UTF-8' } : undefined,
+        },
+      },
+    },
+  }));
+  if (!result.MessageId) throw new Error('SES did not return a message ID');
+  return result.MessageId;
+}
+
+export async function sendVerificationCode(email: string, code: string, userName: string): Promise<void> {
+  await sendEmail({
+    to: email,
+    subject: 'Verify your Inshop email',
+    text: `Hello ${userName},\n\nYour Inshop verification code is ${code}. It expires in 10 minutes.\n\nIf you did not request this code, you can ignore this email.`,
   });
 }
 
-function getConfig() {
-  const publicKey = process.env.EMAILJS_PUBLIC_KEY;
-  const privateKey = process.env.EMAILJS_PRIVATE_KEY;
-  const serviceId = process.env.EMAILJS_SERVICE_ID;
-
-  if (!publicKey || !serviceId) {
-    throw new Error(
-      'EmailJS not configured. Set EMAILJS_PUBLIC_KEY, EMAILJS_SERVICE_ID, and template IDs in your .env file.'
-    );
-  }
-
-  return { publicKey, privateKey, serviceId };
-}
-
-async function sendEmail(
-  templateId: string,
-  templateParams: Record<string, string>
-): Promise<void> {
-  const { publicKey, privateKey, serviceId } = getConfig();
-
-  const body: Record<string, unknown> = {
-    service_id: serviceId,
-    template_id: templateId,
-    user_id: publicKey,
-    template_params: templateParams,
-  };
-
-  // Use private key for server-side requests (recommended for security)
-  if (privateKey) {
-    body.accessToken = privateKey;
-  }
-
-  const response = await fetch(EMAILJS_API_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`EmailJS error (${response.status}): ${text}`);
-  }
-}
-
-export async function sendVerificationCode(
-  email: string,
-  code: string,
-  userName: string
-): Promise<void> {
-  const templateId = process.env.EMAILJS_TEMPLATE_VERIFY;
-  if (!templateId) {
-    throw new Error('EMAILJS_TEMPLATE_VERIFY is not set in .env');
-  }
-
-  await sendEmail(templateId, {
-    to_email: email,
-    user_name: userName,
-    code,
-    time: getExpiryTime(10),
+export async function sendPasswordResetCode(email: string, code: string, userName: string): Promise<void> {
+  await sendEmail({
+    to: email,
+    subject: 'Reset your Inshop password',
+    text: `Hello ${userName},\n\nYour Inshop password reset code is ${code}. It expires in 10 minutes.\n\nIf you did not request a password reset, you can ignore this email.`,
   });
 }
 
-export async function sendPasswordResetCode(
-  email: string,
-  code: string,
-  userName: string
-): Promise<void> {
-  const templateId = process.env.EMAILJS_TEMPLATE_RESET;
-  if (!templateId) {
-    throw new Error('EMAILJS_TEMPLATE_RESET is not set in .env');
-  }
-
-  await sendEmail(templateId, {
-    to_email: email,
-    user_name: userName,
-    code,
-    time: getExpiryTime(10),
-  });
-}
-
-export async function sendDeletionCode(
-  email: string,
-  code: string,
-  shopName: string
-): Promise<void> {
-  const templateId = process.env.EMAILJS_TEMPLATE_DELETE;
-  if (!templateId) {
-    throw new Error('EMAILJS_TEMPLATE_DELETE is not set in .env');
-  }
-
-  await sendEmail(templateId, {
-    to_email: email,
-    shop_name: shopName,
-    code,
-    time: getExpiryTime(10),
+export async function sendDeletionCode(email: string, code: string, shopName: string): Promise<void> {
+  await sendEmail({
+    to: email,
+    subject: 'Confirm your Inshop shop deletion',
+    text: `A deletion request was made for ${shopName}.\n\nYour confirmation code is ${code}. It expires in 10 minutes.\n\nIf you did not request this deletion, do not share or use this code.`,
   });
 }

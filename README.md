@@ -61,8 +61,8 @@ Lighthouse should be run against a production build and the real HTTPS hostname.
 ## Operations checklist
 
 - Enable Neon point-in-time restore/backups and test restoration regularly.
-- Restrict Neon access and rotate database, JWT, admin, and SMTP credentials.
-- Configure SMTP before accepting registrations; verification and recovery depend on it.
+- Restrict Neon access and rotate database, JWT, admin, and AWS credentials.
+- Configure Amazon SES before accepting registrations; verification and recovery depend on it.
 - Send application and platform ingress logs to a retained log service and alert on HTTP 5xx, latency, container restarts, and Neon connection saturation.
 - Put a CDN/WAF in front of the host for distributed rate limiting and DDoS protection at larger traffic levels.
 - Run dependency audit, migration testing, and Lighthouse in CI for every release.
@@ -79,3 +79,45 @@ npm run dev
 ```
 
 Use a separate Neon branch/database for development and tests. Never point `prisma db push`, seed scripts, or automated tests at production.
+
+## Amazon SES email API
+
+Email delivery uses `@aws-sdk/client-sesv2` for account verification, password recovery,
+shop deletion codes, and customer messages. EmailJS templates are no longer required.
+
+Set `AWS_REGION` and `SES_FROM_EMAIL`. Verify the sender email/domain in the same
+SES region and give the application's IAM role/user `ses:SendEmail` permission for
+that identity. The SDK uses its default credential chain; local development can use
+an AWS profile, while Compose accepts `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+and optional `AWS_SESSION_TOKEN`. These are AWS API credentials, not SES SMTP credentials.
+Keep credentials on the server. Optional `SES_REPLY_TO_EMAIL` and
+`SES_CONFIGURATION_SET` configure replies and SES event publishing.
+
+While SES is in the sandbox, recipient addresses must also be verified (or use the
+SES mailbox simulator). Request production access to send to other customers.
+Restart the application after changing configuration.
+
+Send a customer message with an authenticated application session:
+
+```http
+POST /api/clients/email
+Content-Type: application/json
+Cookie: isms_session=<session>
+
+{
+  "customerId": "<customer ID>",
+  "subject": "Your order update",
+  "text": "Your order is ready for collection."
+}
+```
+
+Owners and users with Clients write permission can send. The API looks up an active
+customer within the authenticated shop and uses their saved email address. Supply
+`text`, `html`, or both; the subject limit is 200 characters and each body limit is
+100,000 characters. Sender and reply-to addresses come only from server configuration.
+A `202` response contains `{ "success": true, "status": "accepted", "messageId": "..." }`.
+Acceptance by SES does not confirm inbox delivery; use SES events to track delivery,
+bounces, and complaints. Repeated requests send separate messages, so do not blindly
+retry after a timeout. Errors use `400` for invalid input/missing customer email,
+`401`/`403` for access failures, `404` for an unavailable customer, `503` for missing
+email configuration, and `502` for send failures.
